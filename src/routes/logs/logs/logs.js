@@ -1,4 +1,5 @@
 const express = require("express");
+const birthday = require("../../../services/birthday");
 const { PrismaClient } = require("@prisma/client");
 const { startOfDay, endOfDay } = require("date-fns");
 const { toZonedTime, fromZonedTime } = require("date-fns-tz");
@@ -252,6 +253,11 @@ router.post("/", async (req, res) => {
     });
 
     io.io.emit("logs", { data: log });
+
+    // Entrada por tag ou digital: aniversariante ganha "Parabéns".
+    if (type === "ACCESS_GRANTED" && user_id) {
+      birthday.celebrate(user_id);
+    }
   } catch (error) {
     console.error("Erro ao processar log:", error.message);
   }

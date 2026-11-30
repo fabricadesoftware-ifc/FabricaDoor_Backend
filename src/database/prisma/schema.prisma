@@ -18,6 +18,7 @@ model user {
   token        String?       @unique
   updated_at   DateTime?     @updatedAt
   isVerified   Boolean       @default(false)
+  birthday     DateTime?     @db.Date
   tags_owned   rfidTag[]     @relation("UserTags")
   logs         logs[]
   fingerprints fingerprint[]

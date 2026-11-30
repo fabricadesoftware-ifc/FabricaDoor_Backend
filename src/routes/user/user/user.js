@@ -83,6 +83,49 @@ router.put("/users/:id", async (req, res) => {
   }
 });
 
+// Data de aniversário: o próprio usuário ou um admin.
+// Body: { birthday: "AAAA-MM-DD" } ou { birthday: null } para remover.
+router.put("/users/:id/birthday", async (req, res) => {
+  const targetId = Number(req.params.id);
+  const { birthday } = req.body;
+
+  try {
+    const { isVerify, isSuper } = await verifyUser(req.user);
+    if (!isVerify || (!isSuper && req.user.id !== targetId)) {
+      return res
+        .status(403)
+        .json({ success: false, error: "User no have permision" });
+    }
+
+    let value = null;
+    if (birthday !== null) {
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(birthday || ""));
+      const date = match && new Date(`${birthday}T00:00:00Z`);
+      const valid =
+        date &&
+        !Number.isNaN(date.getTime()) &&
+        date.toISOString().slice(0, 10) === birthday &&
+        Number(match[1]) >= 1900 &&
+        date <= new Date();
+      if (!valid) {
+        return res
+          .status(400)
+          .json({ success: false, error: "Data inválida (use AAAA-MM-DD)" });
+      }
+      value = date;
+    }
+
+    const result = await updateUser(targetId, { birthday: value });
+    if (result instanceof Error) throw result;
+    res.status(200).json({
+      success: true,
+      data: { birthday: value ? birthday : null },
+    });
+  } catch (error) {
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
 router.patch("/users/:id", async (req, res) => {
   const { id } = req.params;
   const { password } = req.body;

@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Testador da Jukebox</title>
+<!-- Mesmo parser do backend: o que toca aqui é o que a porta toca. -->
+<script src="notation.js"></script>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f7f9; --card: #fff; --ink: #1d2330; --muted: #6b7385;
+    --line: #dde1e8; --accent: #2e7d32; --accent-soft: #e3f1e4;
+    --err: #c62828; --err-soft: #fdecec; --warn: #b26a00; --now: #ffd54f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151b; --card: #1b2029; --ink: #e6e9ef; --muted: #8e97a8;
+      --line: #2c3340; --accent: #66bb6a; --accent-soft: #1f3322;
+      --err: #ef5350; --err-soft: #3a1f22; --warn: #ffb74d; --now: #8a6d00;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font: 15px/1.5 system-ui, sans-serif;
+    background: var(--bg); color: var(--ink);
+  }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 20px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: 10px; padding: 16px;
+  }
+  .card h2 {
+    font-size: 13px; text-transform: uppercase; letter-spacing: .06em;
+    color: var(--muted); margin: 0 0 10px;
+  }
+  textarea {
+    width: 100%; min-height: 320px; resize: vertical;
+    font: 13px/1.55 ui-monospace, Consolas, monospace;
+    background: var(--bg); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 8px; padding: 10px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+  button {
+    font: inherit; font-weight: 600; padding: 8px 16px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--card); color: var(--ink);
+    cursor: pointer;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  label { color: var(--muted); font-size: 13px; display: flex; gap: 6px; align-items: center; }
+  input[type=number] {
+    width: 64px; font: inherit; padding: 4px 6px; border-radius: 6px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--ink);
+  }
+  .stats { display: flex; gap: 20px; flex-wrap: wrap; margin-bottom: 12px; }
+  .stat b { display: block; font-size: 20px; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  .tokens { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .bar {
+    width: 2px; align-self: stretch; background: var(--muted);
+    margin: 0 4px; opacity: .5; border-radius: 1px;
+  }
+  .lineBreak { flex-basis: 100%; height: 6px; }
+  .tok {
+    font: 12px ui-monospace, Consolas, monospace; padding: 3px 6px;
+    border-radius: 5px; background: var(--accent-soft); cursor: pointer;
+    border: 1px solid transparent; white-space: nowrap;
+  }
+  .tok.rest { background: transparent; border-color: var(--line); color: var(--muted); }
+  .tok.err { background: var(--err-soft); color: var(--err); border-color: var(--err); }
+  .tok.cross { border-style: dashed; border-color: var(--warn); }
+  .tok.now { background: var(--now); color: var(--ink); }
+  .msgs { margin: 12px 0 0; padding: 0; list-style: none; font-size: 13px; }
+  .msgs li { margin: 4px 0; }
+  .msgs .e { color: var(--err); }
+  .msgs .w { color: var(--warn); }
+  .msgs .ok { color: var(--accent); }
+  .help { color: var(--muted); font-size: 13px; }
+  .help code { font-size: 12px; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🎵 Testador da Jukebox</h1>
+  <p class="sub">Cole o arquivo da música (ou só as notas) e ouça com o timbre do buzzer. Nada é enviado para a porta.</p>
+
+  <div class="grid">
+    <section class="card">
+      <h2>Música</h2>
+      <textarea id="src" spellcheck="false"></textarea>
+      <div class="row">
+        <button id="play" class="primary">▶ Tocar</button>
+        <button id="stop" disabled>■ Parar</button>
+        <label><input type="checkbox" id="loop"> repetir</label>
+        <label>bpm <input type="number" id="bpm" min="20" max="400"></label>
+        <label>tempos/compasso <input type="number" id="beats" min="1" max="12" value="4"></label>
+        <label title="Quantas notas vêm antes do 1º compasso">anacruse <input type="number" id="pickup" min="0" max="16" value="0"></label>
+        <label>volume <input type="range" id="vol" min="0" max="100" value="25"></label>
+      </div>
+      <div class="row">
+        <button id="copy">Copiar arquivo .js</button>
+        <span id="copied" class="help"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Partitura</h2>
+      <div class="stats">
+        <div class="stat"><b id="sNotes">0</b><span>notas</span></div>
+        <div class="stat"><b id="sDur">0:00</b><span>duração</span></div>
+        <div class="stat"><b id="sBars">0</b><span>compassos</span></div>
+      </div>
+      <div id="tokens" class="tokens"></div>
+      <div class="legend">
+        <span>| = barra de compasso</span>
+        <span style="color:var(--warn)">tracejado = nota atravessa a barra</span>
+        <span>clique numa nota para tocar dali</span>
+      </div>
+      <ul id="msgs" class="msgs"></ul>
+    </section>
+  </div>
+
+  <section class="card" style="margin-top:16px">
+    <h2>Formato</h2>
+    <p class="help">
+      Cada nota é <code>NOTA:DURAÇÃO</code>, separadas por espaço. Nota: <code>C4</code>, <code>F#5</code>, <code>Bb3</code> (A4 = 440 Hz), <code>R</code> = pausa.
+      Duração: <code>1</code> semibreve, <code>2</code> mínima, <code>4</code> semínima, <code>8</code> colcheia, <code>16</code> semicolcheia, <code>32</code>; com ponto (<code>8.</code>) dura 1,5x.
+      Quebras de linha no texto aparecem aqui só para leitura. Quando estiver bom, salve em <code>songs/&lt;id&gt;.js</code>.
+    </p>
+  </section>
+</main>
+
+<script>
+const N = window.JukeboxNotation;
+const $ = (id) => document.getElementById(id);
+
+const EXAMPLE = `module.exports = {
+  title: "Meia-Noite",
+  artist: "Fhop Music",
+  emoji: "🌙",
+  bpm: 98,
+  notes: \`
+    F#5:16 A4:16 F#5:16 A4:16  F#5:8. E5:8. D5:8. F#5:4
+    A4:16 F#5:16 A4:16  F#5:8. E5:8. D5:8. E5:4.
+    A4:8 D5:8 A4:8 G5:4 F#5:4  A4:8 D5:8 A4:8 G5:4 F#5:4
+  \`,
+};
+`;
+
+let song = null;      // { title, artist, emoji, bpm, notes }
+let parsed = [];      // saída de N.parse
+let lineOf = [];      // índice da linha de origem de cada nota
+let bpmFromFile = null;
+let beatsFromFile = null;
+let pickupFromFile = null;
+
+// Aceita o arquivo inteiro (module.exports = {...}) ou só as notas.
+function readSource(text) {
+  if (/module\.exports|exports\./.test(text)) {
+    const module = { exports: {} };
+    new Function("module", "exports", text)(module, module.exports);
+    return module.exports;
+  }
+  return { title: "Sem título", bpm: Number($("bpm").value) || 120, notes: text };
+}
+
+function fmt(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function analyze() {
+  const msgs = [];
+  try {
+    song = readSource($("src").value);
+  } catch (error) {
+    song = null;
+    parsed = [];
+    render([{ cls: "e", text: `Erro de sintaxe no arquivo: ${error.message}` }]);
+    return;
+  }
+
+  if (song.bpm && song.bpm !== bpmFromFile) {
+    bpmFromFile = song.bpm;
+    $("bpm").value = song.bpm;
+  }
+  if (song.beats && song.beats !== beatsFromFile) {
+    beatsFromFile = song.beats;
+    $("beats").value = song.beats;
+  }
+  if ((song.pickup || 0) !== pickupFromFile) {
+    pickupFromFile = song.pickup || 0;
+    $("pickup").value = pickupFromFile;
+  }
+  const bpm = Number($("bpm").value) || song.bpm || 120;
+  if (!song.title) msgs.push({ cls: "w", text: "Falta title." });
+  if (!song.bpm) msgs.push({ cls: "w", text: "Falta bpm no arquivo (usando o campo acima)." });
+
+  // Mantém a linha de origem de cada token para quebrar a partitura igual ao texto.
+  lineOf = [];
+  String(song.notes || "").split("\n").forEach((line, li) => {
+    line.trim().split(/\s+/).filter(Boolean).forEach(() => lineOf.push(li));
+  });
+  parsed = N.parse(song.notes, bpm);
+
+  const errors = parsed.filter((n) => n.error);
+  errors.slice(0, 5).forEach((n) => msgs.push({ cls: "e", text: `${n.token}: ${n.error}` }));
+  if (errors.length > 5) msgs.push({ cls: "e", text: `…e mais ${errors.length - 5} erros` });
+  if (parsed.length > N.MAX_NOTES) {
+    msgs.push({ cls: "e", text: `${parsed.length} notas: o máximo é ${N.MAX_NOTES}.` });
+  }
+  if (!errors.length && parsed.length && parsed.length <= N.MAX_NOTES) {
+    msgs.push({ cls: "ok", text: "Sem erros: a porta aceita e toca exatamente isso." });
+  }
+  render(msgs);
+}
+
+function render(msgs) {
+  const beats = Number($("beats").value) || 4;
+  const barLen = beats * 4; // em semicolcheias
+  const box = $("tokens");
+  box.innerHTML = "";
+
+  // Anacruse: as primeiras notas ficam antes do 1º compasso.
+  const pickupNotes = Number($("pickup").value) || 0;
+  const offset = parsed
+    .filter((n) => !n.error)
+    .slice(0, pickupNotes)
+    .reduce((sum, n) => sum + n.sixteenths, 0);
+
+  let pos = 0;
+  let totalMs = 0;
+  let crossing = 0;
+  let prevLine = lineOf[0];
+
+  parsed.forEach((n, i) => {
+    if (i > 0 && lineOf[i] !== prevLine) {
+      box.appendChild(Object.assign(document.createElement("div"), { className: "lineBreak" }));
+    }
+    prevLine = lineOf[i];
+
+    const el = document.createElement("span");
+    el.className = "tok";
+    el.textContent = n.token;
+    el.dataset.i = i;
+    if (n.error) {
+      el.classList.add("err");
+      el.title = n.error;
+    } else {
+      if (n.freq === 0) el.classList.add("rest");
+      el.title = n.freq ? `${n.freq} Hz · ${n.ms} ms` : `pausa · ${n.ms} ms`;
+      const start = pos;
+      pos += n.sixteenths;
+      totalMs += n.ms;
+      const startBar = Math.floor((start - offset) / barLen + 1e-9);
+      const endBar = Math.floor((pos - offset - 1e-9) / barLen);
+      if (endBar > startBar) {
+        el.classList.add("cross");
+        crossing += 1;
+      }
+    }
+    el.addEventListener("click", () => play(i));
+    box.appendChild(el);
+
+    const rel = pos - offset;
+    if (!n.error && rel >= 0 && Math.abs(rel % barLen) < 1e-9 && i < parsed.length - 1) {
+      box.appendChild(Object.assign(document.createElement("span"), { className: "bar" }));
+    }
+  });
+
+  $("sNotes").textContent = parsed.filter((n) => !n.error).length;
+  $("sDur").textContent = fmt(totalMs);
+  const bars = (pos - offset) / barLen;
+  $("sBars").textContent = Number.isInteger(bars) ? bars : bars.toFixed(2);
+
+  if (parsed.length && !Number.isInteger(bars)) {
+    const left = barLen - ((((pos - offset) % barLen) + barLen) % barLen);
+    msgs.push({
+      cls: "w",
+      text: `O último compasso está incompleto: faltam ${left} semicolcheia(s). Se a música começa antes do 1º compasso, ajuste "anacruse"; senão falta nota.`,
+    });
+  }
+  if (crossing) {
+    msgs.push({
+      cls: "w",
+      text: `${crossing} nota(s) atravessam a barra de compasso (tracejadas). Síncope é normal; fora isso, confira as durações antes delas.`,
+    });
+  }
+
+  $("msgs").innerHTML = "";
+  msgs.forEach((m) => {
+    const li = document.createElement("li");
+    li.className = m.cls;
+    li.textContent = m.text;
+    $("msgs").appendChild(li);
+  });
+  $("play").disabled = !parsed.some((n) => !n.error);
+}
+
+// ── Áudio: onda quadrada, 90% som / 10% silêncio, igual ao firmware ──
+let ctx = null;
+let osc = null;
+let gain = null;
+let schedule = [];
+let raf = 0;
+let startIdx = 0;
+
+function play(from = 0) {
+  stop();
+  const notes = parsed.map((n, i) => ({ ...n, i })).filter((n) => !n.error).filter((n) => n.i >= from);
+  if (!notes.length) return;
+  startIdx = from;
+
+  ctx = ctx || new AudioContext();
+  osc = ctx.createOscillator();
+  gain = ctx.createGain();
+  osc.type = "square";
+  osc.connect(gain).connect(ctx.destination);
+
+  const vol = (Number($("vol").value) / 100) * 0.3;
+  let t = ctx.currentTime + 0.05;
+  schedule = [];
+  gain.gain.setValueAtTime(0, ctx.currentTime);
+  for (const n of notes) {
+    const dur = n.ms / 1000;
+    if (n.freq) {
+      osc.frequency.setValueAtTime(n.freq, t);
+      gain.gain.setValueAtTime(vol, t);
+    }
+    gain.gain.setValueAtTime(0, t + (n.freq ? dur * 0.9 : 0));
+    schedule.push({ i: n.i, t, end: t + dur });
+    t += dur;
+  }
+  osc.start();
+  osc.stop(t + 0.05);
+  osc.onended = () => {
+    if (!osc) return;
+    if ($("loop").checked) play(startIdx);
+    else stop();
+  };
+
+  $("stop").disabled = false;
+  $("play").textContent = "↻ Recomeçar";
+  tick();
+}
+
+function tick() {
+  const now = ctx.currentTime;
+  const cur = schedule.find((s) => now >= s.t && now < s.end);
+  document.querySelectorAll(".tok.now").forEach((el) => el.classList.remove("now"));
+  if (cur) {
+    const el = document.querySelector(`.tok[data-i="${cur.i}"]`);
+    if (el) el.classList.add("now");
+  }
+  raf = requestAnimationFrame(tick);
+}
+
+function stop() {
+  cancelAnimationFrame(raf);
+  if (osc) {
+    const o = osc;
+    osc = null;
+    try { o.stop(); } catch {}
+    o.disconnect();
+  }
+  document.querySelectorAll(".tok.now").forEach((el) => el.classList.remove("now"));
+  $("stop").disabled = true;
+  $("play").textContent = "▶ Tocar";
+}
+
+// ── Copiar arquivo pronto para songs/<id>.js ──
+$("copy").addEventListener("click", async () => {
+  if (!song) return;
+  const bpm = Number($("bpm").value) || song.bpm || 120;
+  const notes = String(song.notes || "")
+    .split("\n").map((l) => l.trim()).filter(Boolean)
+    .map((l) => `    ${l}`).join("\n");
+  const q = (s) => JSON.stringify(s || "");
+  const text = `module.exports = {
+  title: ${q(song.title)},
+  artist: ${q(song.artist)},
+  emoji: ${q(song.emoji || "🎵")},
+  bpm: ${bpm},${Number($("beats").value) !== 4 ? `
+  beats: ${Number($("beats").value)},` : ""}${Number($("pickup").value) ? `
+  pickup: ${Number($("pickup").value)},` : ""}
+  notes: \`
+${notes}
+  \`,
+};
+`;
+  await navigator.clipboard.writeText(text);
+  $("copied").textContent = "Copiado. Salve em songs/<id>.js";
+  setTimeout(() => ($("copied").textContent = ""), 3000);
+});
+
+let debounce = 0;
+$("src").addEventListener("input", () => {
+  clearTimeout(debounce);
+  debounce = setTimeout(analyze, 200);
+});
+$("bpm").addEventListener("input", analyze);
+$("beats").addEventListener("input", analyze);
+$("pickup").addEventListener("input", analyze);
+$("play").addEventListener("click", () => play(0));
+$("stop").addEventListener("click", stop);
+document.addEventListener("keydown", (e) => {
+  if (e.key === " " && document.activeElement !== $("src")) {
+    e.preventDefault();
+    osc ? stop() : play(0);
+  }
+});
+
+$("src").value = EXAMPLE;
+analyze();
+</script>
+</body>
+</html>

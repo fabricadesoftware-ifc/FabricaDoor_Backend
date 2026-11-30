@@ -5,6 +5,8 @@ const verifyUser = require("../../auth/auth/utils/auth");
 const logger = require("../../../middlewares/logger/logger");
 const espManager = require("../../../services/espManager");
 const jukebox = require("../../../services/jukebox");
+const player = require("../../../services/jukebox/player");
+const birthday = require("../../../services/birthday");
 const { userLog } = require("../../logs/logs/logs");
 
 const router = new express.Router();
@@ -62,6 +64,7 @@ router.get("/open", async (req, res) => {
     logger.info("Opening door via WebSocket");
     const response = await espManager.sendCommand("open-door");
     await userLog(req.user.id, "Porta aberta via frontend", "ACCESS_GRANTED");
+    birthday.celebrate(req.user.id);
     res
       .status(200)
       .json({ success: true, message: "Door opened", data: response });
@@ -71,26 +74,12 @@ router.get("/open", async (req, res) => {
 });
 
 // ── Jukebox (easter egg) ─────────────────────────────────────
-// Músicas em src/services/jukebox/songs. Uma por vez, com intervalo
-// depois de cada uma para ninguém transformar a porta em rádio.
-const JUKEBOX_GAP_MS = 15 * 1000;
-let nowPlaying = null; // { id, title, endsAt }
-let jukeboxFreeAt = 0;
-
-const jukeboxState = () => {
-  const now = Date.now();
-  if (nowPlaying && nowPlaying.endsAt <= now) nowPlaying = null;
-  return {
-    playing: nowPlaying,
-    freeAt: jukeboxFreeAt > now ? jukeboxFreeAt : null,
-  };
-};
-
+// Músicas em src/services/jukebox/songs; estado em jukebox/player.js.
 router.get("/songs", async (req, res) => {
   if (!(await ensureVerifiedUser(req, res))) return;
   res.status(200).json({
     success: true,
-    data: { songs: jukebox.list(), ...jukeboxState() },
+    data: { songs: jukebox.list(), ...player.state() },
   });
 });
 
@@ -99,14 +88,11 @@ router.post("/songs/stop", async (req, res) => {
     if (!(await ensureVerifiedUser(req, res))) return;
     if (!ensureEspConnected(res)) return;
 
-    await espManager.sendCommand("stop-melody");
-    const stopped = nowPlaying;
-    nowPlaying = null;
-    jukeboxFreeAt = Date.now() + JUKEBOX_GAP_MS;
+    const { stopped, ...state } = await player.stop();
     if (stopped) {
       await userLog(req.user.id, `Jukebox parada: ${stopped.title}`, "INFO");
     }
-    res.status(200).json({ success: true, data: jukeboxState() });
+    res.status(200).json({ success: true, data: state });
   } catch (error) {
     res.status(400).json({ success: false, error: error.message });
   }
@@ -124,41 +110,18 @@ router.post("/songs/:id/play", async (req, res) => {
         .json({ success: false, error: "Música não encontrada" });
     }
 
-    const state = jukeboxState();
-    if (state.playing || state.freeAt) {
-      const waitMs = Math.max(state.playing?.endsAt || 0, state.freeAt || 0) - Date.now();
+    const state = await player.play(song.id);
+    await userLog(req.user.id, `Jukebox: ${song.title}`, "INFO");
+    res.status(200).json({ success: true, data: state });
+  } catch (error) {
+    if (error instanceof player.JukeboxBusyError) {
       return res.status(429).json({
         success: false,
-        error: "A jukebox está ocupada",
-        retryAfter: Math.ceil(waitMs / 1000),
-        ...state,
+        error: error.message,
+        retryAfter: error.retryAfter,
+        ...player.state(),
       });
     }
-
-    // Reserva antes de esperar o ESP, para dois cliques não tocarem juntos
-    jukeboxFreeAt = Date.now() + song.durationMs + JUKEBOX_GAP_MS;
-
-    let response;
-    try {
-      response = await espManager.sendCommand("play-melody", {
-        notes: song.notes,
-      });
-    } catch (error) {
-      jukeboxFreeAt = 0;
-      throw error;
-    }
-
-    const durationMs = response?.duration_ms || song.durationMs;
-    nowPlaying = {
-      id: song.id,
-      title: song.title,
-      endsAt: Date.now() + durationMs,
-    };
-    jukeboxFreeAt = nowPlaying.endsAt + JUKEBOX_GAP_MS;
-
-    await userLog(req.user.id, `Jukebox: ${song.title}`, "INFO");
-    res.status(200).json({ success: true, data: jukeboxState() });
-  } catch (error) {
     res.status(400).json({ success: false, error: error.message });
   }
 });
