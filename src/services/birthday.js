@@ -1,8 +1,15 @@
 // Aniversário: toda vez que o aniversariante entra (tag, digital ou
 // site), a porta toca "Parabéns pra Você". Tem prioridade sobre a
 // jukebox: interrompe o que estiver tocando.
+//
+// Sem atraso: o ESP recebe ("set-birthdays") as tags e usuários que fazem
+// aniversário hoje e toca sozinho, logo após destravar. Ele avisa no log
+// (birthday_played) e aí o backend só registra. Se o ESP não tocou (lista
+// desatualizada, firmware antigo), o backend toca como fallback.
 const { PrismaClient } = require("@prisma/client");
 const player = require("./jukebox/player");
+const catalog = require("./jukebox");
+const espManager = require("./espManager");
 
 const prisma = new PrismaClient();
 
@@ -49,8 +56,77 @@ function isBirthdayToday(birthday, now = new Date()) {
   );
 }
 
+// Milissegundos até a meia-noite de São Paulo (validade da lista no ESP).
+function msUntilMidnight(now = new Date()) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: TIMEZONE,
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(now)
+      .map((p) => [p.type, p.value]),
+  );
+  const elapsed =
+    (Number(parts.hour) * 3600 + Number(parts.minute) * 60 + Number(parts.second)) * 1000 +
+    now.getMilliseconds();
+  return Math.max(1000, 24 * 3600 * 1000 - elapsed);
+}
+
+// Lista do dia para o ESP: tags válidas e ids (a digital resolve para user_id).
+async function todayPayload(now = new Date()) {
+  const users = await prisma.user.findMany({
+    where: { birthday: { not: null } },
+    select: {
+      id: true,
+      birthday: true,
+      tags_owned: { where: { valid: true }, select: { rfid: true } },
+    },
+  });
+  const today = users.filter((u) => isBirthdayToday(u.birthday, now));
+  const song = catalog.get(SONG_ID);
+  return {
+    tags: today.flatMap((u) => u.tags_owned.map((t) => t.rfid.toUpperCase())),
+    user_ids: today.map((u) => u.id),
+    notes: today.length && song ? song.notes : [],
+    valid_ms: msUntilMidnight(now),
+  };
+}
+
+let lastSyncDay = null;
+let lastSyncAt = 0;
+
+// Fire-and-forget: manda a lista do dia ao ESP (se estiver conectado).
+async function syncEsp() {
+  try {
+    if (!espManager.isConnected()) return;
+    const payload = await todayPayload();
+    await espManager.sendCommand("set-birthdays", payload);
+    lastSyncDay = todayParts().day;
+    lastSyncAt = Date.now();
+    console.log(
+      `[birthday] ESP sincronizado: ${payload.user_ids.length} aniversariante(s), ${payload.tags.length} tag(s)`,
+    );
+  } catch (error) {
+    // Firmware antigo responde "Comando desconhecido": o backend segue tocando.
+    console.error("[birthday] sync com o ESP falhou:", error.message);
+  }
+}
+
+// Reenvia ao conectar, a cada 10 min (tags/digitais novas) e logo após a virada do dia.
+espManager.onConnect(() => setTimeout(syncEsp, 3000));
+const RESYNC_MS = 10 * 60 * 1000;
+setInterval(() => {
+  if (todayParts().day !== lastSyncDay || Date.now() - lastSyncAt > RESYNC_MS) {
+    syncEsp();
+  }
+}, 60 * 1000).unref();
+
 // Fire-and-forget: nunca lança, para não atrapalhar quem chamou.
-async function celebrate(userId) {
+// alreadyPlayed: o ESP já tocou sozinho; aqui só registra.
+async function celebrate(userId, { alreadyPlayed = false } = {}) {
   try {
     const id = Number(userId);
     if (!id) return;
@@ -67,7 +143,9 @@ async function celebrate(userId) {
     lastCelebration.set(id, Date.now());
 
     const firstName = (user.name || "").trim().split(/\s+/)[0] || "aniversariante";
-    await player.play(SONG_ID, { force: true, title: `Parabéns, ${firstName}! 🎂` });
+    const title = `Parabéns, ${firstName}! 🎂`;
+    if (alreadyPlayed) player.markPlaying(SONG_ID, { title });
+    else await player.play(SONG_ID, { force: true, title });
 
     // Import tardio: logs.js também importa este módulo.
     const { userLog } = require("../routes/logs/logs/logs");
@@ -77,4 +155,4 @@ async function celebrate(userId) {
   }
 }
 
-module.exports = { celebrate, isBirthdayToday };
+module.exports = { celebrate, isBirthdayToday, syncEsp, todayPayload, msUntilMidnight };

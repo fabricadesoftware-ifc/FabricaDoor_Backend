@@ -185,6 +185,7 @@ router.get("/", async (req, res) => {
 
 router.post("/", async (req, res) => {
   let { type, message, user_id, rfid_id } = req.body;
+  const birthdayPlayed = req.body.birthday_played === true;
   if (!type || !message) {
     return res.status(400).json({ error: "type and message are required" });
   }
@@ -256,7 +257,7 @@ router.post("/", async (req, res) => {
 
     // Entrada por tag ou digital: aniversariante ganha "Parabéns".
     if (type === "ACCESS_GRANTED" && user_id) {
-      birthday.celebrate(user_id);
+      birthday.celebrate(user_id, { alreadyPlayed: birthdayPlayed });
     }
   } catch (error) {
     console.error("Erro ao processar log:", error.message);

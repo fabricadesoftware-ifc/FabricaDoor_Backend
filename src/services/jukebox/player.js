@@ -60,6 +60,20 @@ async function play(songId, { force = false, title } = {}) {
   return state();
 }
 
+// O ESP já começou a tocar sozinho (ex.: Parabéns local): só registra o
+// estado, para o painel mostrar e a fila da jukebox respeitar.
+function markPlaying(songId, { title } = {}) {
+  const song = catalog.get(songId);
+  if (!song) return state();
+  nowPlaying = {
+    id: song.id,
+    title: title || song.title,
+    endsAt: Date.now() + song.durationMs,
+  };
+  freeAt = nowPlaying.endsAt + GAP_MS;
+  return state();
+}
+
 async function stop() {
   await espManager.sendCommand("stop-melody");
   const stopped = nowPlaying;
@@ -68,4 +82,4 @@ async function stop() {
   return { stopped, ...state() };
 }
 
-module.exports = { play, stop, state, JukeboxBusyError };
+module.exports = { play, stop, state, markPlaying, JukeboxBusyError };

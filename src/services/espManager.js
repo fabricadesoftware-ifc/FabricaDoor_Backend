@@ -5,6 +5,13 @@ const { PrismaClient } = require("@prisma/client");
 const prisma = new PrismaClient();
 
 let espSocket = null;
+const connectListeners = [];
+
+// Outros serviços (ex.: aniversário) reagem à conexão do ESP sem que este
+// módulo precise importá-los (evita dependência circular).
+function onConnect(listener) {
+  connectListeners.push(listener);
+}
 
 const COMMAND_TIMEOUT_MS = 10000;
 
@@ -184,6 +191,12 @@ function init(io) {
       }
     });
 
+    for (const listener of connectListeners) {
+      Promise.resolve()
+        .then(() => listener(socket))
+        .catch((error) => logger.error(`ESP connect listener failed: ${error.message}`));
+    }
+
     reconcileFingerprintMappings(socket)
       .then((state) =>
         logger.info(
@@ -237,6 +250,7 @@ function getStatus() {
 
 module.exports = {
   init,
+  onConnect,
   sendCommand,
   isConnected,
   getStatus,

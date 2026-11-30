@@ -9,6 +9,7 @@ const {
 } = require("./utils/user");
 const { verifyUser } = require("../../auth/auth/utils/auth");
 const { userLog } = require("../../logs/logs/logs");
+const birthdaySvc = require("../../../services/birthday");
 const { PrismaClient } = require("@prisma/client");
 
 const prisma = new PrismaClient();
@@ -119,6 +120,7 @@ router.put("/users/:id/birthday", async (req, res) => {
 
     const result = await updateUser(targetId, { birthday: value });
     if (result instanceof Error) throw result;
+    birthdaySvc.syncEsp(); // a porta já fica sabendo, sem esperar o ciclo de 10 min
     res.status(200).json({
       success: true,
       data: { birthday: value ? birthday : null },

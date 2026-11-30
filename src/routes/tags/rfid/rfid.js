@@ -81,6 +81,7 @@ router.post("/assign", async (req, res) => {
     res
       .status(200)
       .json({ success: true, message: "RFID assigned to user successfully" });
+    require("../../../services/birthday").syncEsp();
     await userLog(
       req.user.id,
       `User ${req.user.name} assigned RFID ${rfid} to user ${userId}`,
@@ -120,6 +121,7 @@ router.post("/desassign", async (req, res) => {
       `User ${req.user.name} desassigned RFID ${rfid} to user ${userId}`,
       "UPDATE",
     );
+    require("../../../services/birthday").syncEsp();
     return res.status(200).json({
       success: true,
       message: "RFID desassigned to user successfully",
