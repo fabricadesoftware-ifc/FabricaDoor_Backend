@@ -69,6 +69,34 @@ router.get("/open", async (req, res) => {
   }
 });
 
+// Easter egg: toca "Never Gonna Give You Up" no buzzer da porta.
+// Cooldown global para ninguém transformar a porta em jukebox.
+const RICKROLL_COOLDOWN_MS = 60 * 1000;
+let lastRickrollAt = 0;
+
+router.post("/rickroll", async (req, res) => {
+  try {
+    if (!(await ensureVerifiedUser(req, res))) return;
+    if (!ensureEspConnected(res)) return;
+
+    const waitMs = lastRickrollAt + RICKROLL_COOLDOWN_MS - Date.now();
+    if (waitMs > 0) {
+      return res.status(429).json({
+        success: false,
+        error: "You know the rules... and so do I",
+        retryAfter: Math.ceil(waitMs / 1000),
+      });
+    }
+
+    lastRickrollAt = Date.now();
+    const response = await espManager.sendCommand("rickroll");
+    await userLog(req.user.id, "Never gonna give you up", "INFO");
+    res.status(200).json({ success: true, data: response });
+  } catch (error) {
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
 router.post("/mode", async (req, res) => {
   const { mode } = req.body;
   if (typeof mode !== "boolean") {
