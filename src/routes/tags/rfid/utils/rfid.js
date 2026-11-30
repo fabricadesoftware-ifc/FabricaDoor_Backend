@@ -7,6 +7,7 @@ const {
   dateFormat,
   NotFoundError,
   ValidationError,
+  publicUser,
 } = require("../../../../helpers");
 
 const cache = new NodeCache({ stdTTL: 864000, checkperiod: 3600 });
@@ -111,7 +112,7 @@ async function getAllRfids() {
       rfid.last_time_used = dateFormat(rfid.last_time_used);
       rfid.updated_at = dateFormat(rfid.updated_at);
       if (rfid?.user) {
-        delete rfid.user.password;
+        rfid.user = publicUser(rfid.user);
       }
     });
     cache.set(cacheKey, rfids);

@@ -9,6 +9,9 @@ const {
 } = require("./utils/user");
 const { verifyUser } = require("../../auth/auth/utils/auth");
 const { userLog } = require("../../logs/logs/logs");
+const { PrismaClient } = require("@prisma/client");
+
+const prisma = new PrismaClient();
 
 const router = new express.Router();
 
@@ -68,9 +71,8 @@ router.put("/users/:id", async (req, res) => {
   }
   try {
     const userId = req.params.id;
-    const { id, name, email, isVerified, isSuper, picture } = req.body;
+    const { name, email, isVerified, isSuper, picture } = req.body;
     const user = await updateUser(Number(userId), {
-      id,
       name,
       email,
       isVerified,
@@ -126,26 +128,51 @@ router.put("/users/:id/birthday", async (req, res) => {
   }
 });
 
+// Troca de senha: o próprio usuário (informando a senha atual) ou um admin.
 router.patch("/users/:id", async (req, res) => {
-  const { id } = req.params;
-  const { password } = req.body;
+  const targetId = Number(req.params.id);
+  const { password, currentPassword } = req.body;
 
-  if (!password) {
-    return res
-      .status(400)
-      .json({ success: false, error: "Password is required" });
+  if (!password || String(password).length < 6) {
+    return res.status(400).json({
+      success: false,
+      error: "Password must be at least 6 characters long",
+    });
   }
   try {
-    const data = await verifyUser(req.user);
-    if (!data.isVerify) {
+    const { isVerify, isSuper } = await verifyUser(req.user);
+    const isSelf = req.user.id === targetId;
+    if (!isVerify || (!isSelf && !isSuper)) {
       return res
         .status(403)
         .json({ success: false, error: "User no have permision" });
     }
+
+    if (isSelf && !isSuper) {
+      const current = await prisma.user.findUnique({
+        where: { id: targetId },
+        select: { password: true },
+      });
+      const ok =
+        current &&
+        currentPassword &&
+        (await bcrypt.compare(String(currentPassword), current.password));
+      if (!ok) {
+        return res
+          .status(403)
+          .json({ success: false, error: "Current password is incorrect" });
+      }
+    }
+
     const salt = await bcrypt.genSalt(12);
-    const hashedPassword = await bcrypt.hash(password, salt);
-    const user = await updateUser(Number(id), { hashedPassword });
-    res.status(200).json({ success: true, data: user });
+    const hashedPassword = await bcrypt.hash(String(password), salt);
+    // Senha nova invalida um link de redefinição pendente.
+    const result = await updateUser(targetId, {
+      password: hashedPassword,
+      token: null,
+    });
+    if (result instanceof Error) throw result;
+    res.status(200).json({ success: true, data: result });
   } catch (error) {
     res.status(400).json({ success: false, error: error.message });
   }

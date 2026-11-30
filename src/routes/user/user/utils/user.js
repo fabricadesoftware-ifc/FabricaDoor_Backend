@@ -1,6 +1,6 @@
 const { PrismaClient } = require("@prisma/client");
 const prisma = new PrismaClient();
-const { dateFormat, NotFoundError, ValidationError } = require("../../../../helpers");
+const { dateFormat, NotFoundError, ValidationError, publicUser } = require("../../../../helpers");
 
 async function getUserById(userId) {
   if (!userId) {
@@ -14,8 +14,7 @@ async function getUserById(userId) {
     }
     user.created_at = dateFormat(user.created_at);
     user.updated_at = dateFormat(user.updated_at);
-    delete user.password;
-    return { user };
+    return { user: publicUser(user) };
   } catch (error) {
     return new Error(`Failed to get user by ID: ${error.message}`);
   }
@@ -27,12 +26,14 @@ async function getAllUsers() {
     if (!users.length) {
       return new NotFoundError("No users found");
     }
-    users.forEach((user) => {
-      user.created_at = dateFormat(user.created_at);
-      user.updated_at = dateFormat(user.updated_at);
-      delete user.password;
-    });
-    return { users };
+    const clean = users.map((user) =>
+      publicUser({
+        ...user,
+        created_at: dateFormat(user.created_at),
+        updated_at: dateFormat(user.updated_at),
+      }),
+    );
+    return { users: clean };
   } catch (error) {
     return new Error(`Failed to get all users: ${error.message}`);
   }
@@ -49,7 +50,7 @@ async function deleteUser(userId) {
       return new NotFoundError("User not found");
     }
     const user = await prisma.user.delete({ where: { id: userId } });
-    return { user };
+    return { user: publicUser(user) };
   } catch (error) {
     return new Error(`Failed to delete user: ${error.message}`);
   }
@@ -68,7 +69,7 @@ async function updateUser(userId, data) {
     if (!user) {
       return new NotFoundError("User not found");
     }
-    return { user };
+    return { user: publicUser(user) };
   } catch (error) {
     return new Error(`Failed to update user: ${error.message}`);
   }
