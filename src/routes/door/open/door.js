@@ -4,6 +4,7 @@ const { PrismaClient } = require("@prisma/client");
 const verifyUser = require("../../auth/auth/utils/auth");
 const logger = require("../../../middlewares/logger/logger");
 const espManager = require("../../../services/espManager");
+const jukebox = require("../../../services/jukebox");
 const { userLog } = require("../../logs/logs/logs");
 
 const router = new express.Router();
@@ -69,29 +70,94 @@ router.get("/open", async (req, res) => {
   }
 });
 
-// Easter egg: toca "Never Gonna Give You Up" no buzzer da porta.
-// Cooldown global para ninguém transformar a porta em jukebox.
-const RICKROLL_COOLDOWN_MS = 60 * 1000;
-let lastRickrollAt = 0;
+// ── Jukebox (easter egg) ─────────────────────────────────────
+// Músicas em src/services/jukebox/songs. Uma por vez, com intervalo
+// depois de cada uma para ninguém transformar a porta em rádio.
+const JUKEBOX_GAP_MS = 15 * 1000;
+let nowPlaying = null; // { id, title, endsAt }
+let jukeboxFreeAt = 0;
 
-router.post("/rickroll", async (req, res) => {
+const jukeboxState = () => {
+  const now = Date.now();
+  if (nowPlaying && nowPlaying.endsAt <= now) nowPlaying = null;
+  return {
+    playing: nowPlaying,
+    freeAt: jukeboxFreeAt > now ? jukeboxFreeAt : null,
+  };
+};
+
+router.get("/songs", async (req, res) => {
+  if (!(await ensureVerifiedUser(req, res))) return;
+  res.status(200).json({
+    success: true,
+    data: { songs: jukebox.list(), ...jukeboxState() },
+  });
+});
+
+router.post("/songs/stop", async (req, res) => {
   try {
     if (!(await ensureVerifiedUser(req, res))) return;
     if (!ensureEspConnected(res)) return;
 
-    const waitMs = lastRickrollAt + RICKROLL_COOLDOWN_MS - Date.now();
-    if (waitMs > 0) {
+    await espManager.sendCommand("stop-melody");
+    const stopped = nowPlaying;
+    nowPlaying = null;
+    jukeboxFreeAt = Date.now() + JUKEBOX_GAP_MS;
+    if (stopped) {
+      await userLog(req.user.id, `Jukebox parada: ${stopped.title}`, "INFO");
+    }
+    res.status(200).json({ success: true, data: jukeboxState() });
+  } catch (error) {
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+router.post("/songs/:id/play", async (req, res) => {
+  try {
+    if (!(await ensureVerifiedUser(req, res))) return;
+    if (!ensureEspConnected(res)) return;
+
+    const song = jukebox.get(req.params.id);
+    if (!song) {
+      return res
+        .status(404)
+        .json({ success: false, error: "Música não encontrada" });
+    }
+
+    const state = jukeboxState();
+    if (state.playing || state.freeAt) {
+      const waitMs = Math.max(state.playing?.endsAt || 0, state.freeAt || 0) - Date.now();
       return res.status(429).json({
         success: false,
-        error: "You know the rules... and so do I",
+        error: "A jukebox está ocupada",
         retryAfter: Math.ceil(waitMs / 1000),
+        ...state,
       });
     }
 
-    lastRickrollAt = Date.now();
-    const response = await espManager.sendCommand("rickroll");
-    await userLog(req.user.id, "Never gonna give you up", "INFO");
-    res.status(200).json({ success: true, data: response });
+    // Reserva antes de esperar o ESP, para dois cliques não tocarem juntos
+    jukeboxFreeAt = Date.now() + song.durationMs + JUKEBOX_GAP_MS;
+
+    let response;
+    try {
+      response = await espManager.sendCommand("play-melody", {
+        notes: song.notes,
+      });
+    } catch (error) {
+      jukeboxFreeAt = 0;
+      throw error;
+    }
+
+    const durationMs = response?.duration_ms || song.durationMs;
+    nowPlaying = {
+      id: song.id,
+      title: song.title,
+      endsAt: Date.now() + durationMs,
+    };
+    jukeboxFreeAt = nowPlaying.endsAt + JUKEBOX_GAP_MS;
+
+    await userLog(req.user.id, `Jukebox: ${song.title}`, "INFO");
+    res.status(200).json({ success: true, data: jukeboxState() });
   } catch (error) {
     res.status(400).json({ success: false, error: error.message });
   }
